@@ -26,7 +26,6 @@ from .realm import (
     GLOBAL,
     Realm,
     attribution_headers,
-    client_version,
     billing_base,
     billing_headers,
     billing_paths,
@@ -67,8 +66,10 @@ _state_cache: dict[str, tuple[float, Realm] | tuple[float, Realm, str]] = {}
 # 放宽到 15 分钟的开销可以忽略，换来的是不必让用户赶时间。
 STATE_TTL = 900
 
-# 国际版登录页 platform（对齐官方桌面/Web 端；国内版仍为 CLI）。
+# 国际版登录页 platform / version（对齐官方桌面端；国内版仍为 CLI）。
+# version 只影响登录页展示与请求记录，服务端不回填也不校验；腾讯发新版后更新此值。
 LOGIN_PLATFORM_GLOBAL = 'workbuddy-ai'
+LOGIN_VERSION_GLOBAL = '5.12.4'
 
 # 模型目录的 v3 端点（国内版与国际版同路径，按账号切 base）。
 # 它是官方客户端模型目录的第二级取数：企业端点拿不到的那几个模型只在
@@ -244,10 +245,10 @@ async def start_login(realm: Realm = CN, proxy_name: str = '') -> dict:
     if realm == GLOBAL and auth_url:
         # 与官方登录页同形：/login/ 带尾斜杠（上游签发的是 /login?，浏览器会 301 补斜杠）
         auth_url = auth_url.replace('workbuddy.ai/login?', 'workbuddy.ai/login/?', 1)
-        # version 服务端不回填，用出站 UA 的客户端版本补齐（config upstream.client_version）
+        # version 服务端不回填，用 LOGIN_VERSION_GLOBAL（对齐官方桌面端当前版本）补齐
         if 'version=' not in auth_url:
             sep = '&' if '?' in auth_url else '?'
-            auth_url += f'{sep}version={client_version()}'
+            auth_url += f'{sep}version={LOGIN_VERSION_GLOBAL}'
     return {'state': state, 'authUrl': auth_url, 'realm': realm, 'proxy': proxy_name}
 
 
