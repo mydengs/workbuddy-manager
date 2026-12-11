@@ -26,6 +26,7 @@ from .realm import (
     GLOBAL,
     Realm,
     attribution_headers,
+    client_version,
     billing_base,
     billing_headers,
     billing_paths,
@@ -65,6 +66,9 @@ _state_cache: dict[str, tuple[float, Realm] | tuple[float, Realm, str]] = {}
 # 我们保留 TTL 只是为了不给内存留垃圾——每个条目只有几十字节，且是**人工**低频操作，
 # 放宽到 15 分钟的开销可以忽略，换来的是不必让用户赶时间。
 STATE_TTL = 900
+
+# 国际版登录页 platform（对齐官方桌面/Web 端；国内版仍为 CLI）。
+LOGIN_PLATFORM_GLOBAL = 'workbuddy-ai'
 
 # 模型目录的 v3 端点（国内版与国际版同路径，按账号切 base）。
 # 它是官方客户端模型目录的第二级取数：企业端点拿不到的那几个模型只在
@@ -210,12 +214,21 @@ async def start_login(realm: Realm = CN, proxy_name: str = '') -> dict:
 
     网络层失败统一转成 `RuntimeError`（带可执行的中文原因，见 `_login_net_hint`）：
     路由层把它转 502，界面就能显示「哪条线路连不上、该怎么办」，而不是英文 500。
+
+    国际版 platform 对齐官方桌面/Web 端（2026-12 改版）：
+    官方登录页是 `.../login/?platform=workbuddy-ai&state=<state>&version=<ver>`，
+    而本函数原先固定传 `platform=CLI`，登录页因此走 CLI 设备授权 UI，
+    与官方客户端指纹不一致。实测上游 `/v2/plugin/auth/state` 只透传 platform、
+    不校验取值（CLI / workbuddy-ai / web 均 code=0 且 authUrl 原样回填），
+    token 端点只认 state，故切换 platform 不影响授权有效性。
+    国内版保持 CLI（`copilot.tencent.com` 侧官方仍是 CLI 流）。
     """
+    platform = LOGIN_PLATFORM_GLOBAL if realm == GLOBAL else 'CLI'
     try:
         async with _account_http_client({'proxy': proxy_name}) as client:
             resp = await client.post(
                 f'{chat_base(realm)}/v2/plugin/auth/state',
-                params={'platform': 'CLI'},
+                params={'platform': platform},
                 json={},
                 headers=_hdr(realm),
             )
@@ -227,7 +240,15 @@ async def start_login(realm: Realm = CN, proxy_name: str = '') -> dict:
     state = data.get('state') or ''
     if state:
         _state_cache[state] = (time.time(), realm, proxy_name)
-    return {'state': state, 'authUrl': data.get('authUrl') or '', 'realm': realm, 'proxy': proxy_name}
+    auth_url = data.get('authUrl') or ''
+    if realm == GLOBAL and auth_url:
+        # 与官方登录页同形：/login/ 带尾斜杠（上游签发的是 /login?，浏览器会 301 补斜杠）
+        auth_url = auth_url.replace('workbuddy.ai/login?', 'workbuddy.ai/login/?', 1)
+        # version 服务端不回填，用出站 UA 的客户端版本补齐（config upstream.client_version）
+        if 'version=' not in auth_url:
+            sep = '&' if '?' in auth_url else '?'
+            auth_url += f'{sep}version={client_version()}'
+    return {'state': state, 'authUrl': auth_url, 'realm': realm, 'proxy': proxy_name}
 
 
 def is_pending(state: str) -> bool:
