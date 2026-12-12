@@ -423,6 +423,53 @@ location /workbuddy-manager/ {
 - 可在 1Panel 为站点配置 IP 白名单，或叠加 Cloudflare Access
 - 定期轮换管理端密码与网关密钥
 
+### 6. 密钥模型白名单（API 报 `model_not_allowed` 时看这里）
+
+**症状**：面板「模型中心 / 测试台」里某个模型能正常对话，但下游客户端用密钥请求
+同一个模型却报：
+
+```json
+{"error":{"message":"模型 global:xxx 不在密钥白名单内","code":"model_not_allowed"}}
+```
+
+**原因**：密钥的 `models` 白名单是**按密钥独立**的运行时数据（`manager.db` 的
+`api_keys.models` 列），不在代码里。测试台走的是管理员会话，**不受白名单约束**，
+所以它永远能测通；只有走密钥的请求才会被白名单拦。
+
+**先确认上游到底有哪些真实 id**（不要凭界面显示的名字猜）：
+
+```bash
+# 上游密钥在 data/workbuddy2api/config.json（容器内是 /conf/config.json）
+UK=$(python3 -c "import json;print(json.load(open('data/workbuddy2api/config.json'))['api_key'])")
+curl -s -H "Authorization: Bearer $UK" http://127.0.0.1:7863/v1/models \
+  | python3 -c "import sys,json;print([m['id'] for m in json.load(sys.stdin)['data'] if 'deepseek' in m['id']])"
+```
+
+国际版模型的 id **必须带 `global:` 前缀**（裸名会被路由到国内账号池，模型对不上直接报错）。
+例：DeepSeek V4.1 Flash 在上游有两个 id，都不是彼此的前缀关系：
+
+| 上游 id | 计费 |
+|---|---|
+| `global:deepseek-v4.1-flash` | x0.00（免费档） |
+| `global:deepseek-v4.1-flash-sg` | x0.11 |
+
+**修复方式**
+
+- 面板：密钥页 → 编辑该密钥 → 模型白名单里勾上目标模型 → 保存（立即生效）
+- 命令行（批量/可脚本化）：用本目录的 `add-key-models.py`
+
+```bash
+python3 deploy/add-key-models.py \
+  --base http://127.0.0.1:39537 \
+  --password '管理员密码' \
+  --models global:deepseek-v4.1-flash global:deepseek-v4.1-flash-sg
+
+# 只看差异不写入
+python3 deploy/add-key-models.py --base ... --password ... --models global:xxx --dry-run
+```
+
+脚本只做**追加**，不删既有条目；白名单为空（= 不限制模型）的密钥会被跳过。
+
 ---
 
 ## 四·五、后续更新
