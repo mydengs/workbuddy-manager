@@ -478,10 +478,13 @@ def billing_headers(realm: Realm, auth: dict | None = None) -> dict:
 
 
 def supports_checkin(realm: Realm) -> bool:
-    """该 realm 是否有签到体系。
+    """该 realm 是否支持「国内版专属」的活动（补偿 / 旅行 / 签到记录里的 CN 口径）。
 
-    国际版**没有**签到 / 旅行（上游调度器对 global 账号直接过滤、不发起任何请求，
-    理由是避免风控）。调用方据此跳过，而不是打过去吃 4xx。
+    国际版没有补偿公告、猫猫旅行、开学季、夜猫任务，调用方据此跳过、不打接口。
+
+    **每日签到不在此列**（2026-12-16 实测变化，见 supports_daily_checkin）：
+    国际版现在也有 `/billing/meter/daily-checkin`（+25 积分/天），上游调度器
+    仍按旧口径跳过 global，所以这一步只能由管理端补上。
 
     **活跃上报不在此列**（此前这句多写了它，让用户以为国际版刷不了活跃 —— 见
     issue #134）：上游 `RunActivityNow` 对 CN 与 global 都上报（其 `gating_test.go`
@@ -489,3 +492,20 @@ def supports_checkin(realm: Realm) -> bool:
     令牌保活同样两边都支持。
     """
     return realm != GLOBAL
+
+
+def supports_daily_checkin(realm: Realm) -> bool:
+    """该 realm 是否有「每日签到」（`/billing/meter/daily-checkin`）。
+
+    2026-12-16 起国际版也有签到：实测 `POST /billing/meter/daily-checkin`
+    返回 code=0、`credit=25`（daily_credit / tomorrow_credit 同值），账单里
+    出现 `PackageName="Buddy AI Check-in Bonus Credits"`、
+    `grantSource=daily_checkin` 的 25 分套餐。同期国际版的「每日活跃 30 分」
+    限时活动停止发放（12-15 是最后一个发放日，之后各号都不再到账），所以
+    国际版账号的每日积分来源从活跃上报转成了签到 —— 旧代码把 global 一律
+    按「无签到体系」跳过，等于两边都拿不到。
+
+    企业账号（enterpriseId 非空）仍不支持：签到端点对企业号回 400/10001，
+    这个判断由调用方（wb2api.list_auth_accounts 的 checkin_supported）负责。
+    """
+    return realm in (CN, GLOBAL)

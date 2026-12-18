@@ -20,7 +20,7 @@ from ..services import (
     accountcache, accountorder, credits as creditsvc, dailyplan, grouppool,
     modelcatalog, reload, renew, speedhealth, tasklog, taskrun, tencent, wb2api,
 )
-from ..services.realm import realm_of, supports_checkin
+from ..services.realm import realm_of, supports_checkin, supports_daily_checkin
 from ..services import taskpacing
 
 logger = logging.getLogger('workbuddy.accounts')
@@ -1872,9 +1872,10 @@ async def checkin_all(upstream_id: int | None = Query(None),
             db.add_checkin_log(uid, nickname, 'manual-batch', False, None, msg)
             return {'nickname': nickname, 'ok': False, 'message': msg}
 
-        # 国际版没有签到体系：直接跳过（不记失败，也不打上游请求）
-        if not supports_checkin(realm_of(auth)):
-            msg = '国际版无签到体系，已跳过'
+        # 该版本没有签到（企业号另有 checkin_supported 判据，见 wb2api）：
+        # 直接跳过（不记失败，也不打上游请求）。国际版自 2026-12-16 起有签到。
+        if not supports_daily_checkin(realm_of(auth)):
+            msg = '该版本无签到体系，已跳过'
             db.add_checkin_log(uid, nickname, 'manual-batch', False, -2, msg)
             return {'nickname': nickname, 'ok': False, 'skipped': True,
                     'code': -2, 'message': msg}

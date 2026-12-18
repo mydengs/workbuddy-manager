@@ -175,24 +175,15 @@ class EndpointTest(unittest.TestCase):
 
 
 class CheckinSupportTest(unittest.TestCase):
-    def test_cn_supported_global_not(self) -> None:
+    def test_cn_only_features_still_exclude_global(self) -> None:
+        # 补偿 / 旅行 / 开学季 / 夜猫仍是国内版专属
         self.assertTrue(realm.supports_checkin('cn'))
         self.assertFalse(realm.supports_checkin('global'))
 
-    def test_global_checkin_skips_without_request(self) -> None:
-        """国际版签到必须直接返回，不能打上游请求（避免风控）。"""
-        import asyncio
-        called = []
-
-        class Boom:
-            def __init__(self, *a, **k):
-                called.append(1)
-
-        with mock.patch.object(config, 'http_client', Boom):
-            code, msg = asyncio.run(tencent.checkin('tok', 'global'))
-        self.assertEqual(code, -2)
-        self.assertIn('国际版', msg)
-        self.assertEqual(called, [], '不应发起任何 HTTP 请求')
+    def test_daily_checkin_supported_on_both_realms(self) -> None:
+        # 2026-12-16 起国际版也有 /billing/meter/daily-checkin（+25 积分/天）
+        self.assertTrue(realm.supports_daily_checkin('cn'))
+        self.assertTrue(realm.supports_daily_checkin('global'))
 
 
 class StateRealmTest(unittest.TestCase):

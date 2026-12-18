@@ -503,6 +503,9 @@ function DailyTasksSection({onRan}: {onRan?: () => void}) {
   }, [load]);
 
   const upReady = !!upCfg && upCfg.available !== false && !upError;
+  // 国际版：上游 Go 调度器仍按旧口径跳过 global 的签到（supports_daily_checkin 只在
+  // 管理端生效），所以国际版的签到只能走面板侧调度。
+  const checkinSideEffective = realm === 'global' ? 'panel' : checkinSide;
 
   const patchPanel = useCallback((key: DailyTask, next: Partial<DailyTaskConfig>) => {
     setDraft((d) => (d ? {...d, [key]: {...d[key], ...next}} : d));
@@ -516,12 +519,12 @@ function DailyTasksSection({onRan}: {onRan?: () => void}) {
   }, []);
 
   // 单一「每日签到」开关与时刻绑定：保持底层原有绑定，并在双开重叠时自动收敛为单套
-  const checkinEnabled = checkinSide === 'upstream' && upReady
+  const checkinEnabled = checkinSideEffective === 'upstream' && upReady
     ? upDraft.checkin_enabled
     : Boolean(draft?.checkin.enabled);
 
   const toggleCheckin = useCallback((next: boolean) => {
-    if (checkinSide === 'upstream' && upReady) {
+    if (checkinSideEffective === 'upstream' && upReady) {
       patchUp('checkin_enabled', next);
     } else {
       patchPanel('checkin', {enabled: next});
@@ -532,7 +535,7 @@ function DailyTasksSection({onRan}: {onRan?: () => void}) {
         patchUp('checkin_enabled', false);
       }
     }
-  }, [checkinSide, patchPanel, patchUp, upDraft.checkin_enabled, upReady]);
+  }, [checkinSideEffective, patchPanel, patchUp, upDraft.checkin_enabled, upReady]);
 
   const panelDirty =
     !!plan && !!draft &&
@@ -729,16 +732,16 @@ function DailyTasksSection({onRan}: {onRan?: () => void}) {
         )}
 
         <div className="mt-2.5 space-y-2.5">
-          {/* 1. 统一每日签到（不重复渲染第二个签到项；国际版无签到体系，只在 CN 视图显示） */}
-          {realm === 'cn' && (
-            <UnifiedTaskRow
+          {/* 1. 统一每日签到（不重复渲染第二个签到项）。国际版自 2026-12-16 起也有签到，
+              但上游 Go 调度器仍跳过 global → 国际版强制走面板调度（下面的 HourSelect）。 */}
+          <UnifiedTaskRow
               checked={checkinEnabled}
               onCheckedChange={toggleCheckin}
               label={t('accounts.dailyCheckin')}
               description={t('accounts.dailyCheckinNote')}
               ranToday={(plan?.checkin.last_run || '').startsWith(today)}
               controls={
-                checkinSide === 'upstream' && upReady ? (
+                checkinSideEffective === 'upstream' && upReady ? (
                   <HoursMultiSelect
                     hours={upDraft.checkin_hours}
                     onChange={(next) => patchUp('checkin_hours', next)}
@@ -755,8 +758,7 @@ function DailyTasksSection({onRan}: {onRan?: () => void}) {
               runBusy={running === 'checkin'}
               runDisabled={running !== null}
               onRunNow={() => void runNow('checkin')}
-            />
-          )}
+          />
 
           {/* 2-4. 面板原生每日任务：领补偿 / 领奖 / 做任务（均只适用于国内版） */}
           {realm === 'cn' && DAILY_TASKS.filter((item) => item.key !== 'checkin').map(({key, labelKey, noteKey, warn}) => {

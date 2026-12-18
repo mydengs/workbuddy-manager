@@ -37,6 +37,7 @@ from .realm import (
     realm_of,
     resolve_realm,
     supports_checkin,
+    supports_daily_checkin,
 )
 
 from .errtext import err_text
@@ -759,18 +760,20 @@ def is_already_checkin_message(code: int, message: str = '') -> bool:
 async def checkin(access_token: str | dict, realm: Realm = CN) -> tuple[int, str]:
     """每日签到。10001 = 今日已签到，属正常幂等。
 
-    **国际版没有签到体系**：上游调度器对 global 账号直接过滤、不发起任何请求
-    （理由是避免风控）。这里同样直接返回、不打接口——否则会白吃一个 4xx，
-    还可能被当成异常行为。
+    国际版**也有签到**（2026-12-16 实测，见 realm.supports_daily_checkin）：
+    `POST https://www.workbuddy.ai/billing/meter/daily-checkin` 返回
+    `code=0, data.credit=25`。此前这里按「国际版无签到体系」直接跳过，
+    是旧口径（上游 Go 调度器至今仍跳过 global），国际版的每日积分只剩
+    已停止发放的「每日活跃 30 分」——两边都拿不到。
 
     access_token 可传字符串（只有 Authorization）或完整 auth dict
     （额外带上 X-User-Id 等身份头——上游 billing 域一直这么做，见 BillingHeaders）。
 
-    返回码：0 成功 / 10001 今日已签到 / -2 国际版跳过 / -3 上游瞬时拒绝
+    返回码：0 成功 / 10001 今日已签到 / -2 该 realm 不支持 / -3 上游瞬时拒绝
     （10001「签到失败，请稍后重试」，可退避重试）/ -1 网络或解析异常。
     """
-    if not supports_checkin(realm):
-        return -2, '国际版无签到体系，已跳过'
+    if not supports_daily_checkin(realm):
+        return -2, '该版本无签到体系，已跳过'
     try:
         async with _account_http_client(access_token if isinstance(access_token, dict) else {}) as client:
             resp = await client.post(
@@ -778,9 +781,14 @@ async def checkin(access_token: str | dict, realm: Realm = CN) -> tuple[int, str
                 json={},
                 headers=_billing_hdr(realm, access_token),
             )
-        code, _ = _envelope(resp)
+        code, data = _envelope(resp)
         if code == 0:
-            return 0, '签到成功'
+            credit = 0
+            if isinstance(data, dict):
+                raw = data.get('credit')
+                if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                    credit = int(raw)
+            return 0, (f'签到成功 +{credit} 积分' if credit else '签到成功')
         if code == 10001:
             msg = ''
             try:

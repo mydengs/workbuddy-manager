@@ -22,7 +22,7 @@ from .. import config
 from .filelock import file_lock
 from . import realm as _realm
 from .errtext import err_text
-from .realm import realm_of, supports_checkin
+from .realm import realm_of, supports_checkin, supports_daily_checkin
 
 logger = logging.getLogger(__name__)
 
@@ -379,11 +379,11 @@ def list_auth_accounts(auth_dir: Path | None = None) -> list[dict]:
                 # 等任务逐号跳过它，但**号池选号不看这个字段**——转发照常。
                 # 只认 JSON true：字符串/数字等非法值不算开启（上游 Parse 也不会认）。
                 'skip_tasks': raw.get('skip_tasks') is True,
-                # 该版本是否支持签到体系（国际版没有，调用方据此跳过而不是打 4xx）
+                # 该版本是否支持每日签到（国际版自 2026-12-16 起也有，调用方据此跳过而不是打 4xx）
                 # 企业账号（enterpriseId 非空）没有个人成长体系：签到端点恒返回
                 # 400 code=10001「企业账号不支持该操作」（实测 2026-10-18）。
                 # 这里直接置 False，面板不渲染签到按钮、定时任务也不发起请求。
-                'checkin_supported': not str(acct.get('enterpriseId') or '').strip() and supports_checkin(
+                'checkin_supported': not str(acct.get('enterpriseId') or '').strip() and supports_daily_checkin(
                     realm_of({'realm': raw.get('realm') or auth.get('realm'),
                               'domain': auth.get('domain')})),
                 'source': 'file',
